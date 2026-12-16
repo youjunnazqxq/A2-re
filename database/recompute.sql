@@ -1,0 +1,58 @@
+-- Independent recomputation for a fixed set of real applications. No work tables.
+-- The verifier substitutes the published/candidate table and compares all fields.
+WITH sample AS (
+ SELECT SK_ID_CURR FROM de1_raw_application_train ORDER BY SK_ID_CURR LIMIT 64
+), accounts AS (
+ SELECT b.* FROM sample JOIN de1_raw_bureau b USING(SK_ID_CURR) WHERE DAYS_CREDIT<0
+), b AS (
+ SELECT SK_ID_CURR,COUNT(DISTINCT SK_ID_BUREAU) n,-MAX(DAYS_CREDIT) days_ago
+ FROM accounts GROUP BY SK_ID_CURR
+), m AS (
+ SELECT a.SK_ID_CURR,COUNT(DISTINCT a.SK_ID_BUREAU) n,
+ COUNT(DISTINCT CASE WHEN r.STATUS IN ('0','1','2','3','4','5','C') THEN a.SK_ID_BUREAU END) known,
+ COUNT(DISTINCT CASE WHEN r.STATUS IN ('1','2','3','4','5') THEN a.SK_ID_BUREAU END) bad
+ FROM accounts a JOIN de1_raw_bureau_balance r USING(SK_ID_BUREAU)
+ WHERE r.MONTHS_BALANCE<0 GROUP BY a.SK_ID_CURR
+), p AS (
+ SELECT SK_ID_CURR,COUNT(DISTINCT SK_ID_PREV) n,
+ COUNT(DISTINCT IF(NAME_CONTRACT_STATUS='Refused',SK_ID_PREV,NULL)) refused,
+ COUNT(DISTINCT IF(NAME_CONTRACT_STATUS='Approved',SK_ID_PREV,NULL)) approved
+ FROM sample JOIN de1_raw_previous_application USING(SK_ID_CURR)
+ WHERE DAYS_DECISION<0 GROUP BY SK_ID_CURR
+), pos AS (
+ SELECT SK_ID_CURR,COUNT(DISTINCT SK_ID_PREV) n,MAX(SK_DPD) dpd
+ FROM sample JOIN de1_raw_pos_cash_balance USING(SK_ID_CURR)
+ WHERE MONTHS_BALANCE<0 GROUP BY SK_ID_CURR
+), cards AS (
+ SELECT c.*, DENSE_RANK() OVER(PARTITION BY SK_ID_CURR ORDER BY MONTHS_BALANCE DESC) recency
+ FROM sample JOIN de1_raw_credit_card_balance c USING(SK_ID_CURR) WHERE MONTHS_BALANCE<0
+), cc AS (
+ SELECT SK_ID_CURR, COUNT(DISTINCT SK_ID_PREV) n,
+ SUM(IF(recency=1 AND AMT_BALANCE IS NOT NULL AND AMT_CREDIT_LIMIT_ACTUAL>0,AMT_BALANCE,NULL)) /
+ SUM(IF(recency=1 AND AMT_BALANCE IS NOT NULL AND AMT_CREDIT_LIMIT_ACTUAL>0,AMT_CREDIT_LIMIT_ACTUAL,NULL)) util
+ FROM cards GROUP BY SK_ID_CURR
+), dues AS (
+ SELECT SK_ID_CURR,SK_ID_PREV,NUM_INSTALMENT_VERSION,NUM_INSTALMENT_NUMBER,
+ COUNT(DISTINCT DAYS_INSTALMENT)=1 AND COUNT(DISTINCT AMT_INSTALMENT)=1 AND MIN(AMT_INSTALMENT)>0
+ AND SUM(AMT_INSTALMENT IS NULL OR DAYS_ENTRY_PAYMENT IS NULL OR (DAYS_ENTRY_PAYMENT<0 AND AMT_PAYMENT IS NULL))=0 AS ok,
+ SUM(IF(DAYS_ENTRY_PAYMENT<0,AMT_PAYMENT,0)) >= MAX(AMT_INSTALMENT) AS covered
+ FROM sample JOIN de1_raw_installments_payments USING(SK_ID_CURR)
+ WHERE DAYS_INSTALMENT<0 AND SK_ID_PREV IS NOT NULL AND NUM_INSTALMENT_VERSION IS NOT NULL AND NUM_INSTALMENT_NUMBER IS NOT NULL
+ GROUP BY SK_ID_CURR,SK_ID_PREV,NUM_INSTALMENT_VERSION,NUM_INSTALMENT_NUMBER
+), ip AS (
+ SELECT SK_ID_CURR,COUNT(*) n,COUNT(IF(ok,1,NULL)) valid,COUNT(IF(ok AND covered,1,NULL)) paid
+ FROM dues GROUP BY SK_ID_CURR
+)
+SELECT COUNT(*), SUM(NOT(
+  w.bureau_account_n=COALESCE(b.n,0) AND w.has_bureau=(b.n IS NOT NULL) AND (w.bureau_latest_days <=> b.days_ago)
+  AND w.bureau_month_account_n=COALESCE(m.n,0) AND w.bureau_known_account_n=COALESCE(m.known,0)
+  AND w.bureau_bad_account_n=COALESCE(m.bad,0) AND w.prev_application_n=COALESCE(p.n,0)
+  AND w.prev_refused_n=COALESCE(p.refused,0) AND w.prev_decided_n=COALESCE(p.approved+p.refused,0)
+  AND (w.prev_refused_share <=> CAST(CAST(p.refused AS DECIMAL(24,12))/NULLIF(p.approved+p.refused,0) AS DECIMAL(18,10)))
+  AND w.pos_loan_n=COALESCE(pos.n,0) AND (w.pos_max_dpd <=> pos.dpd)
+  AND w.card_account_n=COALESCE(cc.n,0) AND (w.card_latest_utilization <=> cc.util)
+  AND w.inst_due_n=COALESCE(ip.n,0) AND w.inst_evaluable_n=COALESCE(ip.valid,0) AND w.inst_paid_full_n=COALESCE(ip.paid,0)
+))
+FROM sample JOIN __WIDE__ w USING(SK_ID_CURR) LEFT JOIN b USING(SK_ID_CURR)
+LEFT JOIN m USING(SK_ID_CURR) LEFT JOIN p USING(SK_ID_CURR) LEFT JOIN pos USING(SK_ID_CURR)
+LEFT JOIN cc USING(SK_ID_CURR) LEFT JOIN ip USING(SK_ID_CURR);

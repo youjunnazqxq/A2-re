@@ -1,0 +1,49 @@
+{
+  "contract": "v1",
+  "checked_utc": "2026-12-14T08:51:26.206135+00:00",
+  "acceptance": {
+    "wide_rows": 307511,
+    "unique_keys": 307511,
+    "missing_keys": 0,
+    "extra_keys": 0,
+    "changed_base_rows_outside_contract": 0,
+    "bad_labels": 0,
+    "inconsistent_history_counts": 0,
+    "recomputed_applications": 64,
+    "recompute_mismatches": 0
+  },
+  "synthetic_cases": {
+    "no_history": [
+      "0",
+      "NULL"
+    ],
+    "two_accounts": [
+      "2",
+      "2",
+      "1",
+      "1"
+    ],
+    "split_payment": [
+      "1",
+      "40",
+      "0"
+    ]
+  },
+  "quality_counts": {
+    "employment_sentinel_to_null": 55374,
+    "no_visible_bureau": 44021,
+    "undefined_refusal_rate": 16847,
+    "undefined_latest_card_utilization": 241691,
+    "bureau_origin_excluded": 25,
+    "bureau_month_excluded": 610965,
+    "previous_decision_excluded": 0,
+    "pos_month_excluded": 0,
+    "card_month_excluded": 0,
+    "installment_due_rows_excluded": 0,
+    "due_rows_payment_on_or_after_application": 0,
+    "multirow_due_periods": 640905,
+    "unevaluable_due_periods": 3126,
+    "duplicate_card_month_groups": 0
+  },
+  "field_count": 139
+}

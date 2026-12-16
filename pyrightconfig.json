@@ -1,0 +1,6 @@
+{
+  "include": ["common.py", "run.py", "reproduce.py", "database/permissions.py", "analysis", "modeling", "strategy", "dashboard", "delivery", "tests"],
+  "exclude": ["**/private", ".venv"],
+  "typeCheckingMode": "basic",
+  "pythonVersion": "3.11"
+}

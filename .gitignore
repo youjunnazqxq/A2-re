@@ -1,0 +1,7 @@
+/data/*
+!/data/README.md
+/.venv/
+node_modules/
+**/private/
+/database/output/
+__pycache__/
