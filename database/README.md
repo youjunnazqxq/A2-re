@@ -31,14 +31,13 @@ flowchart LR
 |de1_raw_installments_payments / de1_w_periods|付款明细 / 一个可识别的到期期次|按历史贷款、计划版本、期次归并，再累计申请前付款|
 |de1_application_v1|一笔本次申请|原主表字段和六组历史特征；键、标签不入模|
 
-**缺失值五组对照实验**：在 VS Code 打开 [run_missing.py](run_missing.py) 点击运行，或在 `A2-re/database` 目录执行以下命令。需要已有全量五折 XGBoost 模型和配套数据，启动器会自动查找 Python 环境。
+**缺失值对照实验**：在 VS Code 打开 [run_missing.py](run_missing.py) 点击运行，或在 `A2-re/database` 目录执行以下命令。需要已有全量五折 XGBoost 正式模型和配套数据，启动器会自动查找 Python 环境。
 
 ```powershell
-python run_missing.py             # 默认直接用正式模型预测
-python run_missing.py --retrain   # 重训 A–D 组，E 组复用正式模型
+python run_missing.py             # 固定正式模型，直接预测对照 A–H 八组缺失处理
 ```
 
-详见[缺失值五组对照实验报告](缺失值五组对照实验报告.md)，包含 A–E 分组、两轮实验流程、结果分析和答辩示例。两种模式都会打印验证 AUC、KS，默认在 `output/` 下分别生成 `missing_replay_results`（直接预测）和 `missing_final_results`（重训）的 JSON 和 Markdown 摘要。指定 `--output` 时只另存 JSON。
+详见[缺失值对照实验报告](缺失值五组对照实验报告.md)，包含 A–H 八组规则、实验流程、结果分析和答辩示例。运行后会打印验证 AUC、KS，默认在 `output/` 下生成 `missing_replay_results` 的 JSON 和 Markdown 摘要。指定 `--output` 时只另存 JSON。
 
 **一条命令从头重建宽表**。在项目根目录的 PowerShell 里运行：
 

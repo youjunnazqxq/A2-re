@@ -1,4 +1,8 @@
-"""Compare numeric imputation on the frozen, published Top-450 XGBoost input."""
+"""Compare missing-value handling on the frozen, published five-fold Top-450 XGBoost models.
+
+Prediction-only sensitivity test: the five published formal models remain fixed, and only
+the validation-set missing-value handling changes across arms A-H.
+"""
 import argparse
 import gc
 import json
@@ -17,8 +21,25 @@ from modeling.data import SEED, encode, read_wide, split_applications
 from modeling.features import (
     apply_target_encoding, engineering, history_path, oof_target_encoding, supplement,
 )
-from modeling.missing_ablation import ARMS, paired_intervals
-from modeling.train import N_FOLDS, N_JOBS, PRED_THREADS, XGB_CV, metrics, score_member
+from modeling.train import N_FOLDS, XGB_CV, metrics, score_member
+
+GROUP_COLS = ["NAME_CONTRACT_TYPE", "NAME_INCOME_TYPE", "NAME_EDUCATION_TYPE"]
+
+ARMS = {
+    "A": ("zero", False),
+    "B": ("median", False),
+    "C": ("median", True),
+    "D": ("native", False),
+    "E": ("native", True),
+    "F": ("mean_mode", False),
+    "G": ("sentinel", False),
+    "H": ("group_median", False),
+}
+
+PAIRS = (
+    "EA", "EB", "EC", "ED", "EF", "EG", "EH",
+    "DA", "DB", "CB", "GF", "HF", "GH",
+)
 
 
 def read_json(path):
@@ -77,15 +98,86 @@ def inputs(data, te, run):
     return pd.concat(parts, ignore_index=True)
 
 
-def change(frame, method, medians, flag, keep_flag):
-    # Holding column positions fixed also keeps random column sampling comparable.
+def compute_fold_stats(fit: pd.DataFrame, g_fit: pd.Series, missing: list[str],
+                       cat_missing: list[str], flag: str):
+    num_cols = [k for k in missing if k != flag]
+    medians = {k: np.float32(fit[k].median()) for k in num_cols}
+    if not np.isfinite(list(medians.values())).all():
+        raise ValueError("Undefined training-fold median")
+
+    means = {k: np.float32(fit[k].mean()) for k in num_cols}
+    if not np.isfinite(list(means.values())).all():
+        raise ValueError("Undefined training-fold mean")
+
+    modes = {}
+    for k in cat_missing:
+        m = fit[k].mode(dropna=True)
+        if m.empty:
+            raise ValueError(f"Undefined training-fold mode for {k}")
+        modes[k] = m.iloc[0]
+
+    sentinels = {}
+    for k in num_cols:
+        cmin = float(fit[k].min())
+        cmax = float(fit[k].max())
+        span = max(cmax - cmin, abs(cmin) * 0.05, 1.0)
+        val = np.float32(cmin - span)
+        if not np.isfinite(val) or not (val < np.float32(cmin)):
+            raise ValueError(f"Sentinel collision for {k}: sentinel={val}, min={cmin}")
+        sentinels[k] = val
+
+    grp_medians = fit[num_cols].groupby(g_fit, observed=True).median()
+    return {
+        "medians": medians,
+        "means": means,
+        "modes": modes,
+        "sentinels": sentinels,
+        "grp_medians": grp_medians,
+    }
+
+
+def change(frame: pd.DataFrame, groups: pd.Series, method: str, stats: dict,
+           flag: str, keep_flag: bool) -> pd.DataFrame:
+    # Holding column positions fixed keeps input alignment identical to the published model.
     out = frame.copy(deep=False)
     if not keep_flag:
         out[flag] = np.float32(0)
-    if method != "native":
-        for name, median in medians.items():
-            if name != flag and frame[name].hasnans:
-                out[name] = frame[name].fillna(0 if method == "zero" else median)
+
+    if method == "zero":
+        for name in stats["medians"]:
+            if frame[name].hasnans:
+                out[name] = frame[name].fillna(np.float32(0))
+    elif method == "median":
+        for name, val in stats["medians"].items():
+            if frame[name].hasnans:
+                out[name] = frame[name].fillna(val)
+    elif method == "mean_mode":
+        for name, val in stats["means"].items():
+            if frame[name].hasnans:
+                out[name] = frame[name].fillna(val)
+        for name, val in stats["modes"].items():
+            if frame[name].hasnans:
+                out[name] = frame[name].fillna(val)
+    elif method == "sentinel":
+        for name, val in stats["sentinels"].items():
+            if frame[name].hasnans:
+                out[name] = frame[name].fillna(val)
+    elif method == "group_median":
+        grp_med = stats["grp_medians"]
+        g_vals = groups.to_numpy()
+        for name, g_fallback in stats["medians"].items():
+            if not frame[name].hasnans:
+                continue
+            arr = frame[name].to_numpy(copy=True)
+            na_mask = np.isnan(arr)
+            col_map = grp_med[name]
+            mapped = pd.Series(g_vals[na_mask]).map(col_map).to_numpy(dtype=np.float32)
+            mapped = np.where(np.isnan(mapped), g_fallback, mapped)
+            arr[na_mask] = mapped
+            out[name] = pd.Series(arr, index=frame.index, dtype=frame[name].dtype)
+    elif method != "native":
+        raise ValueError(f"Unknown method: {method}")
+
     return out
 
 
@@ -103,17 +195,27 @@ def replay_final(valid, xv, model):
     return preds
 
 
-def fit_score(train, stop, valid, y_train, y_stop, seed, device):
-    clf = xgb.XGBClassifier(**XGB_CV, device=device, random_state=seed, n_jobs=N_JOBS)
-    clf.fit(train, y_train, eval_set=[(stop, y_stop)], verbose=False)
-    # Match train.score_member: Booster.predict uses the whole serialized booster.
-    bst = clf.get_booster()
-    bst.set_param({"device": "cpu", "nthread": PRED_THREADS})
-    pred = bst.predict(xgb.DMatrix(valid, enable_categorical=True)).astype(np.float64)
-    return pred, int(clf.best_iteration + 1), bst.num_boosted_rounds()
+def paired_intervals(y, scores, draws=1000):
+    """Paired, stratified validation bootstrap, conditional on the published ensemble."""
+    pos, neg = np.flatnonzero(y), np.flatnonzero(1 - y)
+    rng = np.random.default_rng(SEED)
+    ranks = {k: np.unique(p, return_inverse=True)[1] for k, p in scores.items()}
+    samples = {k: np.empty((draws, 2)) for k in scores}
+    for i in range(draws):
+        a, b = rng.choice(pos, len(pos)), rng.choice(neg, len(neg))
+        for k, r in ranks.items():
+            n = int(r.max()) + 1
+            p = np.bincount(r[a], minlength=n) / len(a)
+            q = np.bincount(r[b], minlength=n) / len(b)
+            cq = q.cumsum()
+            samples[k][i] = (np.sum(p * (cq - 0.5 * q)), np.max(cq - p.cumsum()))
+    return {
+        f"{left}-{right}": np.percentile(samples[left] - samples[right], [2.5, 97.5], axis=0).T.tolist()
+        for left, right in PAIRS
+    }
 
 
-def experiment(output: Path, replay_only: bool):
+def experiment(output: Path):
     started = time.perf_counter()
     run, train, valid = verified_inputs()
     model = run["models"]["history"]
@@ -124,6 +226,10 @@ def experiment(output: Path, replay_only: bool):
     if list(flags.values()) != ["application_missing"]:
         raise ValueError(f"Expected exactly application_missing among the selected markers: {flags}")
     flag = next(iter(flags))
+
+    group_train = train[GROUP_COLS].astype(str).agg("|".join, axis=1).reset_index(drop=True)
+    group_valid = valid[GROUP_COLS].astype(str).agg("|".join, axis=1).reset_index(drop=True)
+
     y, yv = train.TARGET.to_numpy(), valid.TARGET.to_numpy()
     folds = list(StratifiedKFold(N_FOLDS, shuffle=True, random_state=SEED).split(train, y))
     xv = inputs(valid, apply_target_encoding(valid, read_json(PRIVATE / "fit/target_encoding.json")), run)
@@ -132,65 +238,82 @@ def experiment(output: Path, replay_only: bool):
     xt = inputs(train, oof_target_encoding(train, y, folds), run)
     del train
     gc.collect()
-    numeric = xt.select_dtypes(include="number").columns
+
+    numeric = list(xt.select_dtypes(include="number").columns)
+    categorical = [c for c in xt.columns if c not in numeric]
     missing = [k for k in numeric if xt[k].hasnans or xv[k].hasnans]
-    print(f"{len(numeric)} numeric, {len(missing)} with missing values, marker: {flag}", flush=True)
+    cat_missing = [k for k in categorical if xt[k].hasnans or xv[k].hasnans]
+    print(f"{len(numeric)} numeric ({len(missing)} with null), "
+          f"{len(categorical)} categorical ({len(cat_missing)} with null: {cat_missing}), "
+          f"marker: {flag}", flush=True)
+
     predictions = {key: [] for key in ARMS}
     predictions["E"] = published
     records = {key: [] for key in ARMS}
-    for fold, (ti, vi) in enumerate(folds):
+
+    for fold, (ti, _) in enumerate(folds):
         fit = xt.iloc[ti]
-        stop = None if replay_only else xt.iloc[vi]
-        medians = {k: fit[k].median() for k in missing}
-        if not np.isfinite(list(medians.values())).all():
-            raise ValueError("Undefined training-fold median")
+        g_fit = group_train.iloc[ti]
+        stats = compute_fold_stats(fit, g_fit, missing, cat_missing, flag)
         for key, (method, keep_flag) in ARMS.items():
             if key == "E":
                 records[key].append(metrics(yv, published[fold]))
                 continue
-            if replay_only:
-                # Sensitivity test: perturb only the input to each published model.
-                view = change(xv, method, medians, flag, keep_flag)
-                pred = score_member(PRIVATE / "fit" / model["members"][fold], view)
-                row = metrics(yv, pred)
-                del view
-            else:
-                views = [change(f, method, medians, flag, keep_flag) for f in (fit, stop, xv)]
-                pred, best, total = fit_score(*views, y[ti], y[vi], SEED + 200 + fold,
-                                              model["parameters"]["device"])
-                row = {"best_trees": best, "scored_trees": total, **metrics(yv, pred)}
-                del views
+            # Prediction-only test: perturb only the validation input to each published model.
+            view = change(xv, group_valid, method, stats, flag, keep_flag)
+            pred = score_member(PRIVATE / "fit" / model["members"][fold], view)
+            row = metrics(yv, pred)
+            del view
             predictions[key].append(pred)
             records[key].append(row)
             print(f"{time.perf_counter()-started:.1f}s fold={fold+1} {key}", row, flush=True)
             gc.collect()
-        del fit, stop
+        del fit, stats
+
     scores = {key: np.mean(values, axis=0) for key, values in predictions.items()}
     results = {}
     for key, (method, keep) in ARMS.items():
-        results[key] = {"imputation": method, "keep_marker": keep, "folds": records[key],
-                        "validation": metrics(yv, scores[key])}
+        results[key] = {
+            "imputation": method,
+            "keep_marker": keep,
+            "folds": records[key],
+            "validation": metrics(yv, scores[key]),
+        }
         print(key, results[key]["validation"], flush=True)
+
     save_json(output, {
-        "mode": "prediction_only" if replay_only else "retrain_A_to_D",
+        "mode": "prediction_only",
         "source_run_sha256": sha256(PRIVATE / "fit/validation.json"),
-        "wide_sha256": run["wide_sha256"], "split_sha256": run["split_sha256"],
+        "wide_sha256": run["wide_sha256"],
+        "split_sha256": run["split_sha256"],
         "history_sha256": run["model_history"]["sha256"],
-        "seed": SEED, "train_n": len(y), "validation_n": len(yv), "validation_bad": int(yv.sum()),
-        "selected_columns": len(xt.columns), "numeric": len(numeric), "numeric_with_null": len(missing),
-        "markers": flags, "parameters": model["parameters"], "E_replay_verified": True,
-        "versions": {"xgboost": xgb.__version__, "numpy": np.__version__,
-                     "pandas": pd.__version__, "sklearn": sklearn.__version__},
-        "arms": results, "paired_bootstrap_1000_ci95_auc_then_ks": paired_intervals(yv, scores),
+        "seed": SEED,
+        "train_n": len(y),
+        "validation_n": len(yv),
+        "validation_bad": int(yv.sum()),
+        "selected_columns": len(xt.columns),
+        "numeric": len(numeric),
+        "numeric_with_null": len(missing),
+        "categorical": len(categorical),
+        "categorical_with_null": cat_missing,
+        "group_columns": GROUP_COLS,
+        "markers": flags,
+        "parameters": model["parameters"],
+        "E_replay_verified": True,
+        "versions": {
+            "xgboost": xgb.__version__,
+            "numpy": np.__version__,
+            "pandas": pd.__version__,
+            "sklearn": sklearn.__version__,
+        },
+        "arms": results,
+        "paired_bootstrap_1000_ci95_auc_then_ks": paired_intervals(yv, scores),
     })
     print(f"Saved {output.name} in {time.perf_counter()-started:.1f}s", flush=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--replay-only", action="store_true",
-                        help="Apply A-D only at prediction; do not retrain. E is always the saved model.")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    filename = "missing_replay_results.json" if args.replay_only else "missing_final_results.json"
-    experiment(args.output or Path(__file__).with_name(filename), args.replay_only)
+    experiment(args.output or Path(__file__).with_name("missing_replay_results.json"))

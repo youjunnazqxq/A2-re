@@ -1,4 +1,4 @@
-"""运行最终 XGBoost 模型的 A–E 五组缺失值对照实验。"""
+"""运行正式五折 XGBoost 模型的 A–H 八组缺失值直接预测对照实验。"""
 import argparse
 import json
 import subprocess
@@ -12,21 +12,21 @@ from run import resolve_python
 
 LABELS = {
     "A": "数值缺失填 0",
-    "B": "中位数填充",
-    "C": "中位数填充 + 缺失总数",
+    "B": "折内中位数填充",
+    "C": "折内中位数填充 + 缺失总数",
     "D": "XGBoost 原生处理",
     "E": "原生处理 + 缺失总数（正式方案）",
+    "F": "折内均值 + 类别众数填充",
+    "G": "列内越界特殊值填充",
+    "H": "客群分组条件中位数填充",
 }
 
 
 def write_summary(output: Path, data: dict) -> Path:
-    replay = data["mode"] == "prediction_only"
-    title = "直接预测" if replay else "重新训练"
     rows = [
-        f"# 缺失值五组实验｜{title}",
+        "# 缺失值八组对照实验｜直接预测",
         "",
-        ("保持五个正式模型不变，只改变验证时的输入。" if replay
-         else "A–D 各按本组规则训练五折，E 复用五个正式模型。"),
+        "保持五个正式模型不变，只改变验证输入中对缺失值的处理方式。",
         f"在同一批 {data['validation_n']:,} 笔验证申请上，先按申请平均五折预测，再计算 AUC 和 KS。",
         "",
         "| 组别 | 处理方式 | AUC | KS |",
@@ -35,8 +35,11 @@ def write_summary(output: Path, data: dict) -> Path:
     for key, label in LABELS.items():
         scores = data["arms"][key]["validation"]
         rows.append(f"| {key} | {label} | {scores['auc']:.6f} | {scores['ks']:.6f} |")
-    rows.extend(["", f"训练记录指纹：`{data['source_run_sha256'][:12]}`。"
-                 f"[本次结果]({output.name}) · [分组说明与两轮实验分析](../缺失值五组对照实验报告.md)"])
+    rows.extend([
+        "",
+        f"训练记录指纹：`{data['source_run_sha256'][:12]}`。"
+        f"[本次结果]({output.name}) · [实验说明与结果分析](../缺失值五组对照实验报告.md)",
+    ])
     path = output.with_suffix(".md")
     path.write_text("\n".join(rows) + "\n", encoding="utf-8")
     return path
@@ -44,19 +47,13 @@ def write_summary(output: Path, data: dict) -> Path:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--replay-only", action="store_true", help="直接使用已训练的五折模型（默认）")
-    mode.add_argument("--retrain", action="store_true", help="重训 A–D 组，E 组复用正式模型")
     parser.add_argument("--output", type=Path, help="另存汇总 JSON，默认保存到 database/output/")
     args = parser.parse_args()
 
-    filename = "missing_final_results.json" if args.retrain else "missing_replay_results.json"
-    output = args.output.resolve() if args.output else ROOT / "database/output" / filename
+    output = args.output.resolve() if args.output else ROOT / "database/output/missing_replay_results.json"
     python = resolve_python()
     command = [python, "-u", "-m", "modeling.missing_final", "--output", output]
-    if not args.retrain:
-        command.append("--replay-only")
-    print("实验模式：", "重新训练 A–D 组" if args.retrain else "直接使用正式模型预测", flush=True)
+    print("实验模式：直接使用五个正式模型预测（A–H 八组）", flush=True)
     print(f"使用 Python：{python}", flush=True)
     result = subprocess.run(command, cwd=ROOT)
     if result.returncode:
