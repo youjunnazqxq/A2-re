@@ -37,7 +37,7 @@ flowchart LR
 python run_missing.py             # 固定正式模型，直接预测对照 A–H 八组缺失处理
 ```
 
-详见[缺失值对照实验报告](缺失值五组对照实验报告.md)，包含 A–H 八组规则、实验流程、结果分析和答辩示例。运行后会打印验证 AUC、KS，默认在 `output/` 下生成 `missing_replay_results` 的 JSON 和 Markdown 摘要。指定 `--output` 时只另存 JSON。
+详见[缺失值八组对照实验报告](缺失值8组对照实验报告.md)，包含 A–H 八组规则、实验流程、结果分析和答辩示例。运行后会打印验证 AUC、KS，默认在 `output/` 下生成 `missing_replay_results` 的 JSON 和 Markdown 摘要。指定 `--output` 时只另存 JSON。
 
 **一条命令从头重建宽表**。在项目根目录的 PowerShell 里运行：
 

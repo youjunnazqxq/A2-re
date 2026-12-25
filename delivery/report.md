@@ -39,5 +39,5 @@
 ## 复现与交付
 
 工程候选输入使用原始六张历史表生成的独立建模补充表，含 593 个聚合字段。按验证 AUC 锁定「v3：5-Fold XGBoost Hist（Top 450 剪枝）」。口径和对照见[模型卡](../modeling/README.md)和[验证对照](../modeling/comparison.md)。
-环境：Python 3.11.9、MySQL 8.0.44、LightGBM 4.6.0。训练子进程实测 289.78 秒；各版拟合耗时见[模型对照](../modeling/comparison.md)。数据库、导出、策略回放、面板生成耗时及七表哈希见[机器可读回执](results.json)。
+环境：Python 3.11.9、MySQL 8.0.44、LightGBM 4.6.0。训练子进程实测 269.32 秒；各版拟合耗时见[模型对照](../modeling/comparison.md)。数据库、导出、策略回放、面板生成耗时及七表哈希见[机器可读回执](results.json)。
 答辩入口、访问要求、两种复现命令、六岗证据及人工待办见[交付索引](README.md)。报告以此发布批次为准；考核须使用同批页面和评分。

@@ -38,7 +38,7 @@ def write_summary(output: Path, data: dict) -> Path:
     rows.extend([
         "",
         f"训练记录指纹：`{data['source_run_sha256'][:12]}`。"
-        f"[本次结果]({output.name}) · [实验说明与结果分析](../缺失值五组对照实验报告.md)",
+        f"[本次结果]({output.name}) · [实验说明与结果分析](../缺失值8组对照实验报告.md)",
     ])
     path = output.with_suffix(".md")
     path.write_text("\n".join(rows) + "\n", encoding="utf-8")

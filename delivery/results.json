@@ -23,7 +23,7 @@
         "auc": 0.7537430599485632,
         "ks": 0.38048957786841636
       },
-      "fit_seconds": 3.628125999995973,
+      "fit_seconds": 3.4541876000000684,
       "trees": 392,
       "features": 255,
       "parameters": {
@@ -111,7 +111,7 @@
         "auc": 0.7919489735874261,
         "ks": 0.44031877656860136
       },
-      "fit_seconds": 122.61558899999363,
+      "fit_seconds": 114.19654029999992,
       "trees": 4330,
       "features": 450,
       "parameters": {
@@ -647,7 +647,7 @@
         "auc": 0.7537430599485632,
         "ks": 0.38048957786841636
       },
-      "fit_seconds": 3.628125999995973,
+      "fit_seconds": 3.4541876000000684,
       "trees": 392,
       "features": 255,
       "parameters": {
@@ -690,7 +690,7 @@
         "auc": 0.7916872624929274,
         "ks": 0.4385905584521357
       },
-      "fit_seconds": 141.7649442999973,
+      "fit_seconds": 129.57834779999996,
       "trees": 2417,
       "features": 895,
       "parameters": {
@@ -739,7 +739,7 @@
         "auc": 0.7919489735874261,
         "ks": 0.44031877656860136
       },
-      "fit_seconds": 122.61558899999363,
+      "fit_seconds": 114.19654029999992,
       "trees": 4330,
       "features": 450,
       "parameters": {
@@ -1234,7 +1234,7 @@
       },
       "native": true,
       "fields": "v2",
-      "fit_seconds": 264.38053329999093,
+      "fit_seconds": 243.77488809999988,
       "trees": 6747,
       "features": 895,
       "members": [
@@ -2544,7 +2544,7 @@
     "history_xgb_cv5_f3.ubj": "16b7ae016f0619a19717e053d9b67d02579dba5b1e8ad73d648476efd7e9db69",
     "history_xgb_cv5_f4.ubj": "9876f9e904d3d73339286ec2cd0629f3e10c95136883fca91b196a387230e5bb"
   },
-  "training_wall_seconds": 289.77812860000995,
+  "training_wall_seconds": 269.3169137,
   "release": "e84c16518f39c308",
   "lock": {
     "pass_bad_cost": 10,
@@ -2578,8 +2578,8 @@
     "database_mode": "reuse-accepted",
     "timings_seconds": {
       "export": 6.918791899995995,
-      "strategy_holdout": 10.074220000009518,
-      "profile_and_dashboard": 5.13886890001595
+      "strategy_holdout": 10.385639900000001,
+      "profile_and_dashboard": 5.136011000000053
     },
     "raw_imports": {
       "application_train": {
@@ -2664,7 +2664,7 @@
       {
         "mode": "full",
         "status": "completed",
-        "wall_seconds": 291.3590254999872
+        "wall_seconds": 270.80227650000006
       }
     ],
     "full_limit_seconds": 1200

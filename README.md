@@ -2,7 +2,7 @@
 
 用同一批最终留出申请比较报告推荐与现场试算，解释收紧审批会少通过多少笔申请，其中有多少笔后来出现还款困难。
 
-- [设计报告与正式成绩](delivery/report.md)，[六岗交付索引](delivery/README.md)，[实测一致性核对](dashboard/reconciliation.md)
+- [设计报告与正式成绩](delivery/report.md)，[六岗交付索引](delivery/README.md)，[最终交付包（`output/`）](output/)，[实测一致性核对](dashboard/reconciliation.md)
 - [全量申请画像](analysis/population.md)，[验证组模型对照](modeling/comparison.md)，[阈值推导](strategy/decision.md)
 - [数据工程契约与验收](database/README.md)，[课程资料与数据使用边界](governance/README.md)
 
